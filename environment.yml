@@ -1,0 +1,18 @@
+name: thinkdraw
+channels:
+  - https://repo.anaconda.com/pkgs/main
+  - nodefaults
+dependencies:
+  - python=3.12.16
+  - pip=26.2.2
+  - sqlite=3.54.1
+  - pip:
+      - --index-url https://pypi.org/simple
+      - "--only-binary=:all:"
+      - numpy==2.5.5
+      - Pillow==13.0.0
+      - pypdfium2==5.15.2
+      - PyYAML==6.0.4
+      - rdkit==2026.9.3
+variables:
+  PYTHONNOUSERSITE: "1"
