@@ -8,6 +8,7 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from .orientation import axes, orient, rotate
+from .projection import can_reproject, height_features, negative
 
 
 def linkages(mol):
@@ -84,6 +85,11 @@ def group_direction(mol, points):
     """Orient the weighted centroid of non-ring heteroatoms towards the right."""
     xs = [p[0] for p in points]
     center = sum(xs) / len(xs)
+    ring_n = [xs[a.GetIdx()] for a in mol.GetAtoms() if a.IsInRing() and a.GetAtomicNum() == 7]
+    if ring_n:
+        offset = (center - sum(ring_n) / len(ring_n)) / max(1e-9, max(xs) - min(xs))
+        if abs(offset) > 0.01:
+            return offset
     weights = {7: 1, 8: 1, 15: 2, 16: 2}
     values = [xs[atom.GetIdx()] for atom in mol.GetAtoms() if not atom.IsInRing()
               for _ in range(weights.get(atom.GetAtomicNum(), 0))]
@@ -96,14 +102,21 @@ def group_direction(mol, points):
 
 def arrange(mol, points, length):
     """Choose one clear projection from the original and four seeded samples."""
-    if mol.GetNumAtoms() > 100:
+    if mol.GetNumAtoms() > 100 or not can_reproject(mol):
         return None
     links = linkages(mol)
-    if len(links) < 3 or len(links) > 24:
+    if len(links) > 24:
         return None
-    i, pose, stats = max(options(mol, points, length, links), key=lambda o: utility(o[2], "low"))
-    if stats["clash"] > 0.01:
-        return None
+    pose = orient(mol, points, snap="zigzag", direction=())
+    label = "dominant_zigzag"
+    if len(links) >= 3:
+        i, choice, stats = max(options(mol, points, length, links), key=lambda o: utility(o[2], "balanced"))
+        if stats["clash"] <= 0.01:
+            pose = choice
+            label = f"balanced_linkage_sample_{i}"
     if group_direction(mol, pose) < -0.01:
         pose = rotate(pose, math.pi)
-    return pose, f"horizontal_linkage_sample_{i}"
+    if negative(height_features(mol, pose), ("ketone", "carbonyl", "left")):
+        pose = [(x, -y) for x, y in pose]
+        label += "_carbonyl_up"
+    return pose, label
