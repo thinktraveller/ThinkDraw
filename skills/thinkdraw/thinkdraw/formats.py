@@ -30,6 +30,10 @@ class FontError(FormatError):
     """The required Arial font could not be bound."""
 
 
+class LabelCollision(FormatError):
+    """The resolved graph is intact but text obscures part of a bond."""
+
+
 @dataclass(frozen=True)
 class DrawingFiles:
     files: dict[str, bytes]
@@ -81,7 +85,7 @@ def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type, 
 
 def _label_conflicts(svg: bytes, layout: DrawingLayout) -> set[int]:
     """Catch a bond endpoint clipped inside its own atom glyph, e.g. P=O."""
-    labels, ends = {}, []
+    labels, ends, strokes = {}, [], {}
     for path in ET.fromstring(svg).findall(".//{http://www.w3.org/2000/svg}path"):
         name = path.get("class", "")
         atom = re.fullmatch(r"atom-(\d+)", name)
@@ -94,11 +98,20 @@ def _label_conflicts(svg: bytes, layout: DrawingLayout) -> set[int]:
             xs, ys = values[::2], values[1::2]
             labels.setdefault(int(atom[1]), []).append((min(xs), min(ys), max(xs), max(ys)))
         elif len(values) == 4:
-            ends.append((tuple(map(int, re.findall(r"atom-(\d+)", name))), values))
+            ids = tuple(map(int, re.findall(r"atom-(\d+)", name)))
+            ends.append((ids, values))
+            strokes.setdefault(ids, []).append(math.dist(values[:2], values[2:]))
     inset = 0.05 * layout.canvas.dpi / 72
-    return {index for ids, values in ends for index in ids for left, top, right, bottom in labels.get(index, [])
-            for x, y in zip(values[::2], values[1::2])
-            if left + inset < x < right - inset and top + inset < y < bottom - inset}
+    conflicts = {index for ids, values in ends for index in ids for left, top, right, bottom in labels.get(index, [])
+                 for x, y in zip(values[::2], values[1::2])
+                 if left + inset < x < right - inset and top + inset < y < bottom - inset}
+    # A clipped double bond can still contain two paths while one is barely
+    # a dot. Count only a few parallel strokes between labels, not hashed wedges.
+    minimum = 2 * layout.style.line_width_pt * layout.canvas.dpi / 72
+    for ids, lengths in strokes.items():
+        if len(ids) == 2 and all(i in labels for i in ids) and len(lengths) <= 3 and min(lengths) < minimum:
+            conflicts.update(ids)
+    return conflicts
 
 
 def _png_resolution(png: bytes, dpi: float) -> bytes:
@@ -142,7 +155,7 @@ def render_formats(mol: Chem.Mol, layout: DrawingLayout, font_path: Path) -> Dra
             if not overlaps:
                 break
         else:
-            raise FormatError(f"unresolved bond and label collision at atom(s) {sorted(overlaps)}")
+            raise LabelCollision(f"unresolved bond and label collision at atom(s) {sorted(overlaps)}")
         png = _png_resolution(_render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DCairo,
                                       bond_units=units), layout.canvas.dpi)
         mdl = Chem.MolToMolBlock(with_coordinates, forceV3000=True).encode("utf-8")
@@ -150,6 +163,8 @@ def render_formats(mol: Chem.Mol, layout: DrawingLayout, font_path: Path) -> Dra
         inspect_cdxml(cdxml, mol, layout)
         _check_visual_files(svg, png, layout)
         _check_round_trips(mdl, cdxml, mol, layout)
+    except FormatError:
+        raise
     except (RuntimeError, ValueError, OSError, ET.ParseError) as error:
         raise FormatError(str(error)) from error
     return DrawingFiles({"svg": svg, "png": png, "mol": mdl, "cdxml": cdxml}, font_hash)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 import json
 import os
@@ -44,9 +44,9 @@ def _parse_json(text):
 
 
 def _draw(request, output: Path, arial: Path, opsin) -> dict:
-    from thinkdraw.formats import FontError, FormatError, render_formats
+    from thinkdraw.formats import FontError, FormatError, LabelCollision, render_formats
     from thinkdraw.identity import resolve_identity, resolve_layout_fallback
-    from thinkdraw.layout import LayoutError, fixed_layout, generate_layout
+    from thinkdraw.layout import LayoutError, clearance_rotations, fixed_layout, generate_layout
 
     identity = resolve_identity(request, opsin=opsin)
     if identity.status != "resolved":
@@ -67,13 +67,32 @@ def _draw(request, output: Path, arial: Path, opsin) -> dict:
         except LayoutError as fallback_error:
             return {**identity.to_dict(), "status": "generation_failed", "layout_error": str(fallback_error)}
 
+    def render_phase(original):
+        try:
+            return original, render_formats(mol, original, arial), 0
+        except LabelCollision:
+            if is_fixed:
+                raise
+            for degrees, alternative in clearance_rotations(original):
+                try:
+                    return alternative, render_formats(mol, alternative, arial), degrees
+                except LabelCollision:
+                    continue
+            raise
+
     result = {**identity.to_dict(), "layout": layout.to_dict(mol)}
     try:
-        final = render_formats(mol, layout.final, arial)
-        baseline = final if layout.baseline == layout.final else render_formats(mol, layout.baseline, arial)
+        chosen = render_phase(layout.final)
+        initial = chosen if layout.baseline == layout.final else render_phase(layout.baseline)
+        final, baseline = chosen[1], initial[1]
+        turns = tuple(f"{phase}_label_clearance_{angle}deg"
+                      for phase, angle in (("baseline", initial[2]), ("final", chosen[2])) if angle)
+        if turns:
+            layout = replace(layout, baseline=initial[0], final=chosen[0], rules=layout.rules + turns)
+            result["layout"] = layout.to_dict(mol)
     except FontError as error:
         return {**result, "status": "environment_error", "format_error": str(error)}
-    except FormatError as error:
+    except (FormatError, LayoutError) as error:
         return {**result, "status": "generation_failed", "format_error": str(error)}
 
     files = {
@@ -109,7 +128,7 @@ def _batch(source: Path, output: Path, arial: Path, opsin) -> dict:
                 directory = f"item-{line_no:05d}"
                 try:
                     row = _parse_json(raw)
-                except ValueError as exc:
+                except (ValueError, RecursionError) as exc:
                     result = {"status": "invalid_input", "error": str(exc)}
                 else:
                     result = _draw(row, staging / directory, arial, opsin)

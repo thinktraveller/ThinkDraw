@@ -2,4 +2,4 @@ interface:
   display_name: "ThinkDraw"
   short_description: "从 InChI 或英文名离线生成可编辑化学结构及四种文件"
   brand_color: "#126E71"
-  default_prompt: "用 $thinkdraw 绘制 aspirin 的二维结构，返回 SVG、PNG、MOL 和 CDXML 并说明核对结果。"
+  default_prompt: "用 $thinkdraw 绘制 2-acetyloxybenzoic acid 的二维结构，返回 SVG、PNG、MOL 和 CDXML 并说明核对结果。"

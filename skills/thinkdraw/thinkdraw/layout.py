@@ -12,7 +12,7 @@ from statistics import median
 from rdkit import Chem
 from rdkit.Chem import rdCoordGen, rdDepictor
 
-from .orientation import orient
+from .orientation import orient, rotate
 
 
 Point = tuple[float, float]
@@ -191,6 +191,13 @@ def _fit_canvas(points: tuple[Point, ...]) -> Canvas:
         if width * height <= 32_000_000 and max(width, height) < 32768:
             return Canvas(width, height, dpi, (min(x) - padding, max(y) + padding))
     raise LayoutError("autonomous drawing exceeds the supported canvas size")
+
+
+def clearance_rotations(layout: DrawingLayout):
+    """Offer rigid alternatives for autonomous drawings only, never mirrors."""
+    for degrees in (180, 60, -60, 30, -30, 120, -120, 90, -90, 150, -150):
+        points = tuple(rotate(layout.coordinates, math.radians(degrees)))
+        yield degrees, DrawingLayout(points, _fit_canvas(points), layout.style)
 
 
 def generate_layout(mol: Chem.Mol) -> LayoutResult:
