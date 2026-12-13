@@ -7,7 +7,9 @@ from hashlib import sha256
 from io import BytesIO
 import math
 from pathlib import Path
+import struct
 import xml.etree.ElementTree as ET
+import zlib
 
 from PIL import Image, ImageFont
 from rdkit import Chem
@@ -36,10 +38,21 @@ class DrawingFiles:
 def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type) -> bytes:
     canvas, style = layout.canvas, layout.style
     scale = canvas.dpi / 72
+    # SetScale in the pinned RDKit version uses an internal text scale bounded
+    # by its 6-40 px default limits even when fixedFontSize is set. Use a
+    # drawing-only conformer in native depictor units and explicitly compensate
+    # that scale. The original coordinates remain in pt in MOL and CDXML.
+    unit = 1.5 / style.bond_length_pt
+    picture = Chem.Mol(mol)
+    conf = picture.GetConformer()
+    for i, (x, y) in enumerate(layout.coordinates):
+        conf.SetAtomPosition(i, (x * unit, y * unit, 0.0))
     drawer = drawer_type(canvas.width_px, canvas.height_px)
     opts = drawer.drawOptions()
     opts.fontFile = str(font_path)
     opts.fixedFontSize = max(1, round(style.label_size_pt * scale))
+    internal_scale = min(opts.maxFontSize / 0.6, max(opts.minFontSize / 0.6, scale / unit))
+    opts.baseFontSize = style.label_size_pt * scale / internal_scale
     opts.bondLineWidth = style.line_width_pt * scale
     opts.multipleBondOffset = style.bond_spacing_percent / 100
     opts.additionalAtomLabelPadding = style.label_margin_pt / style.label_size_pt
@@ -51,8 +64,11 @@ def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type) 
     left, top = canvas.origin_pt
     bottom = top - canvas.height_px / scale
     right = left + canvas.width_px / scale
-    drawer.SetScale(canvas.width_px, canvas.height_px, Point2D(left, bottom), Point2D(right, top))
-    drawer.DrawMolecule(mol)
+    drawer.SetScale(canvas.width_px, canvas.height_px, Point2D(left * unit, bottom * unit),
+                    Point2D(right * unit, top * unit))
+    drawer.DrawMolecule(picture)
+    if abs(drawer.FontSize() - style.label_size_pt * scale) > 1e-3:
+        raise FormatError("renderer did not preserve the 10 pt ACS label scale")
     for index, point in enumerate(layout.coordinates):
         result = drawer.GetDrawCoords(index)
         if math.dist((result.x, result.y), canvas.to_pixels(point)) > 1e-4:
@@ -60,6 +76,25 @@ def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type) 
     drawer.FinishDrawing()
     data = drawer.GetDrawingText()
     return data.encode("utf-8") if isinstance(data, str) else data
+
+
+def _png_resolution(png: bytes, dpi: float) -> bytes:
+    """Set physical pixel size without resampling or recompressing the artwork."""
+    per_meter = round(dpi / 0.0254)
+    if not 1 <= per_meter <= 0xFFFFFFFF:
+        raise FormatError("resolution outside PNG limits")
+    header = b"pHYs" + struct.pack(">IIB", per_meter, per_meter, 1)
+    chunk = struct.pack(">I", 9) + header + struct.pack(">I", zlib.crc32(header))
+    cursor, result = 8, [png[:8]]
+    while cursor < len(png):
+        end = cursor + 12 + struct.unpack_from(">I", png, cursor)[0]
+        kind = png[cursor + 4:cursor + 8]
+        if kind != b"pHYs":
+            result.append(png[cursor:end])
+        if kind == b"IHDR":
+            result.append(chunk)
+        cursor = end
+    return b"".join(result)
 
 
 def render_formats(mol: Chem.Mol, layout: DrawingLayout, font_path: Path) -> DrawingFiles:
@@ -79,7 +114,7 @@ def render_formats(mol: Chem.Mol, layout: DrawingLayout, font_path: Path) -> Dra
     try:
         prepared = rdMolDraw2D.PrepareMolForDrawing(with_coordinates, addChiralHs=False)
         svg = _render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DSVG)
-        png = _render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DCairo)
+        png = _png_resolution(_render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DCairo), layout.canvas.dpi)
         mdl = Chem.MolToMolBlock(with_coordinates, forceV3000=True).encode("utf-8")
         cdxml = write_cdxml(prepared, layout, font)
         inspect_cdxml(cdxml, mol, layout)

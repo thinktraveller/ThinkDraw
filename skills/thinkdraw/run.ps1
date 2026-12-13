@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true, Position = 0)] [string] $Request,
     [Parameter(Mandatory = $true, Position = 1)] [string] $Output,
-    [string] $Arial = (Join-Path $env:SystemRoot 'Fonts\arial.ttf')
+    [string] $Arial = (Join-Path $env:SystemRoot 'Fonts\arial.ttf'),
+    [switch] $Batch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,5 +18,7 @@ if ($thinkDrawMissing) {
     exit 1
 }
 
-& $thinkDrawPython -I -B $thinkDrawEntry $Request $Output --arial $Arial --opsin-jar $thinkDrawOpsin --java $thinkDrawJava
+$thinkDrawOptions = @()
+if ($Batch) { $thinkDrawOptions += '--batch' }
+& $thinkDrawPython -I -B $thinkDrawEntry $Request $Output --arial $Arial --opsin-jar $thinkDrawOpsin --java $thinkDrawJava @thinkDrawOptions
 exit $LASTEXITCODE

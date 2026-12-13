@@ -10,10 +10,37 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 
 # The bundle path must also work when the interpreter is started with -I.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _publish(staged: Path, output: Path):
+    """Retry only transient Windows handle contention, never replace a destination."""
+    for delay in (0.1, 0.25, 0.5, 1.0, None):
+        if output.exists():
+            raise FileExistsError(f"destination already exists: {output}")
+        try:
+            staged.rename(output)
+            return
+        except PermissionError as error:
+            if delay is None or getattr(error, "winerror", None) not in (5, 32):
+                raise
+            time.sleep(delay)
+
+
+def _parse_json(text):
+    def unique(pairs):
+        row = dict(pairs)
+        if len(row) != len(pairs):
+            raise ValueError("duplicate JSON field")
+        return row
+
+    def invalid(value):
+        raise ValueError(f"invalid JSON number: {value}")
+    return json.loads(text, object_pairs_hook=unique, parse_constant=invalid)
 
 
 def _draw(request, output: Path, arial: Path, opsin) -> dict:
@@ -64,8 +91,41 @@ def _draw(request, output: Path, arial: Path, opsin) -> dict:
         for name, data in files.items():
             (staging / name).write_bytes(data)
         (staging / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        staging.rename(output)
+        _publish(staging, output)
     return result
+
+
+def _batch(source: Path, output: Path, arial: Path, opsin) -> dict:
+    """Publish successes independently and explain every rejected JSONL record."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with TemporaryDirectory(prefix=".thinkdraw-batch-", dir=output.parent) as temporary:
+        staging = Path(temporary) / "batch"
+        staging.mkdir()
+        with source.open(encoding="utf-8-sig") as stream:
+            for line_no, raw in enumerate(stream, 1):
+                if not raw.strip():
+                    continue
+                directory = f"item-{line_no:05d}"
+                try:
+                    row = _parse_json(raw)
+                except ValueError as exc:
+                    result = {"status": "invalid_input", "error": str(exc)}
+                else:
+                    result = _draw(row, staging / directory, arial, opsin)
+                if result["status"] == "success":
+                    rows.append({"line": line_no, "directory": directory, "status": "success",
+                                 "sample_id": result.get("sample_id"), "source": result.get("source")})
+                else:
+                    rows.append({"line": line_no, **result})
+        if not rows:
+            return {"status": "invalid_input", "error": "batch requires at least one JSON request"}
+        count = sum(x["status"] == "success" for x in rows)
+        report = {"status": "success" if count == len(rows) else "incomplete",
+                  "total": len(rows), "succeeded": count, "items": rows}
+        (staging / "batch.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _publish(staging, output)
+        return report
 
 
 def main() -> int:
@@ -75,12 +135,13 @@ def main() -> int:
     parser.add_argument("--arial", type=Path, default=Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts/arial.ttf")
     parser.add_argument("--opsin-jar", type=Path)
     parser.add_argument("--java", type=Path)
+    parser.add_argument("--batch", action="store_true", help="read one JSON request per nonblank UTF-8 line")
     args = parser.parse_args()
     if args.java and not args.opsin_jar:
         parser.error("--java requires --opsin-jar")
     try:
-        request = json.loads(args.request.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, ValueError) as error:
+        request = None if args.batch else _parse_json(args.request.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, ValueError, RecursionError) as error:
         result = {"status": "invalid_input", "error": str(error)}
     else:
         try:
@@ -88,7 +149,12 @@ def main() -> int:
                 raise FileExistsError(f"destination already exists: {args.output}")
             from thinkdraw.identity import OpsinConfig
             opsin = OpsinConfig(jar=args.opsin_jar, java=args.java or "java") if args.opsin_jar else None
-            result = _draw(request, args.output, args.arial, opsin)
+            if args.batch:
+                result = _batch(args.request, args.output, args.arial, opsin)
+            else:
+                result = _draw(request, args.output, args.arial, opsin)
+        except (UnicodeError, RecursionError) as error:
+            result = {"status": "invalid_input", "error": str(error)}
         except (OSError, ImportError) as error:
             result = {"status": "environment_error", "error": str(error)}
     print(json.dumps(result, ensure_ascii=True))

@@ -117,7 +117,33 @@ def _nominal_points(mol: Chem.Mol, style: DrawingStyle) -> tuple[Point, ...]:
                                   Chem.BondType.TRIPLE, Chem.BondType.AROMATIC):
             covalent.append(length)
     scale = style.bond_length_pt / median(covalent or lengths) if lengths else 1.0
-    return tuple((x * scale, y * scale) for x, y in points)
+    result = [(x * scale, y * scale) for x, y in points]
+    # Charged metal labels and arrowheads need more space than a skeletal
+    # C-C bond. Translate the entire ligand as one unit, conserving every
+    # covalent bond and leaving chelating/ring connections untouched.
+    for bond in mol.GetBonds():
+        if bond.GetBondType() != Chem.BondType.DATIVE or bond.IsInRing():
+            continue
+        donor, acceptor = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+        x, y = result[donor]
+        dx, dy = x - result[acceptor][0], y - result[acceptor][1]
+        length = math.hypot(dx, dy)
+        extra = max(0.0, 2.05 * style.bond_length_pt / length - 1.0)
+        if not extra:
+            continue
+        ligand, pending = {donor}, [donor]
+        while pending:
+            atom = mol.GetAtomWithIdx(pending.pop())
+            for other in atom.GetNeighbors():
+                j = other.GetIdx()
+                if {atom.GetIdx(), j} == {donor, acceptor} or j in ligand:
+                    continue
+                ligand.add(j)
+                pending.append(j)
+        if acceptor not in ligand:
+            for i in ligand:
+                result[i] = (result[i][0] + extra * dx, result[i][1] + extra * dy)
+    return tuple(result)
 
 
 def _orient_fragment(mol: Chem.Mol, atom_ids: tuple[int, ...], points: list[Point]) -> bool:
@@ -154,13 +180,15 @@ def _orient_fragment(mol: Chem.Mol, atom_ids: tuple[int, ...], points: list[Poin
 
 
 def _fit_canvas(points: tuple[Point, ...]) -> Canvas:
-    dpi = 144.0
     # Allow space for atom labels around the positional bounds.
-    padding = 2.0 * ACS1996.label_size_pt
+    padding = 2.3 * ACS1996.label_size_pt
     x, y = zip(*points)
-    width = math.ceil((max(x) - min(x) + 2 * padding) * dpi / 72)
-    height = math.ceil((max(y) - min(y) + 2 * padding) * dpi / 72)
-    return Canvas(width, height, dpi, (min(x) - padding, max(y) + padding))
+    for dpi in (600.0, 432.0, 300.0, 144.0):
+        width = math.ceil((max(x) - min(x) + 2 * padding) * dpi / 72)
+        height = math.ceil((max(y) - min(y) + 2 * padding) * dpi / 72)
+        if width * height <= 32_000_000 and max(width, height) < 32768:
+            return Canvas(width, height, dpi, (min(x) - padding, max(y) + padding))
+    raise LayoutError("autonomous drawing exceeds the supported canvas size")
 
 
 def generate_layout(mol: Chem.Mol) -> LayoutResult:
@@ -183,6 +211,8 @@ def generate_layout(mol: Chem.Mol) -> LayoutResult:
     points = list(baseline_points)
     fragments = Chem.GetMolFrags(mol)
     rules = []
+    if any(b.GetBondType() == Chem.BondType.DATIVE for b in mol.GetBonds()):
+        rules.append("coordination_clearance")
     for fragment in fragments:
         if _orient_fragment(mol, fragment, points) and "fragment_orientation" not in rules:
             rules.append("fragment_orientation")
