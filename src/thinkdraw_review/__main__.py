@@ -18,6 +18,7 @@ from .appearance import atom_mapping, measure_layout, measure_style, read_geomet
 from .drawing import (COORDINATE_TOLERANCE_PT, PARTS, digest_matches, inspect_run, is_digest,
                       is_text, number, read_canvas, read_reference_identity)
 from .pixels import compare_png, decode_png
+from .literature import assess
 from .scoring import compare_versions, summarize, validate_comparison
 
 
@@ -56,6 +57,9 @@ def _load_manifest(path: Path) -> tuple[dict, dict, dict]:
     if not number(distance) or distance <= 0:
         raise ValueError("protocol must declare a positive close atom distance in pt")
     validate_comparison(protocol.get("comparison"))
+    if "literature_measurements" in protocol and (
+            protocol["literature_measurements"] != "projected-ink-and-oxygen-v1" or manifest["phase"] != "development"):
+        raise ValueError("image-only proxy measurements require a development protocol")
 
     versions = manifest.get("versions")
     if (not isinstance(versions, dict) or "candidate" not in versions or set(versions) - {"candidate", "baseline"}
@@ -213,6 +217,11 @@ def _visual_reviews(sample, run_spec, run, parts, receipt, reference, protocol, 
                     destination.mkdir(parents=True, exist_ok=True)
                     raw = compare_png(image, output_png, destination / f"{name}-difference.png",
                                       rotate_180=protocol["rotation_180_diagnostic"])
+                    if not is_fixed and protocol.get("literature_measurements"):
+                        try:
+                            layout, style = assess(spec.get("marks", {}), image, output_png, part)
+                        except ValueError as error:
+                            layout = style = {"status": "unassessable", "reason": str(error)}
         results[name] = {"layout": layout, "style": style, "pixels": raw}
         if is_fixed:
             results[name]["strict"] = _strict(fixed, canvas, geometry, strict_reasons, mapping_error, mapping, run, part, receipt, raw)
@@ -241,6 +250,8 @@ def _review_sample(sample, versions, base, protocol, phase, destination) -> dict
         failures["image"] = str(error)
 
     row["reference"] = {"image_sha256": image.sha256 if image is not None else None, "missing_or_unusable": failures}
+    if protocol.get("literature_measurements") and sample["group"] == "autonomous":
+        row["reference"]["marks"] = spec.get("marks")
     if mol is not None:
         row["reference"]["identity_evidence"] = spec["identity"]["evidence"]
         if "sha256" in spec["identity"]:

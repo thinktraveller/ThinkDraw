@@ -13,11 +13,12 @@ from rdkit import Chem
 from .drawing import DrawingPart, is_digest, is_text, number, point
 
 
-LAYOUT_METRICS = frozenset({"atom_position_mae_pt", "bond_length_mae_pt", "bond_angle_mae_deg",
+LAYOUT_METRICS = frozenset({"projected_ink_distance", "log_aspect_error",
+                            "atom_position_mae_pt", "bond_length_mae_pt", "bond_angle_mae_deg",
                             "bond_crossing_count_error", "close_atom_pair_count_error"})
 STYLE_MEASUREMENTS = ("bond_stroke_width_pt", "label_size_pt", "bond_spacing_percent", "label_margin_pt")
 STYLE_METRICS = frozenset({*(f"{name}_error" for name in STYLE_MEASUREMENTS),
-                           "label_bbox_mae_pt", "font_mismatch"})
+                           "label_bbox_mae_pt", "font_mismatch", "oxygen_height_ratio_error"})
 
 
 @dataclass(frozen=True)
