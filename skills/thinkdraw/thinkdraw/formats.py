@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 import math
 from pathlib import Path
+import re
 import struct
 import xml.etree.ElementTree as ET
 import zlib
@@ -35,14 +36,14 @@ class DrawingFiles:
     font_sha256: str
 
 
-def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type) -> bytes:
+def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type, *, bond_units=3.6) -> bytes:
     canvas, style = layout.canvas, layout.style
     scale = canvas.dpi / 72
     # SetScale in the pinned RDKit version uses an internal text scale bounded
     # by its 6-40 px default limits even when fixedFontSize is set. Use a
-    # drawing-only conformer in native depictor units and explicitly compensate
+    # drawing-only conformer in rescaled depictor units and explicitly compensate
     # that scale. The original coordinates remain in pt in MOL and CDXML.
-    unit = 1.5 / style.bond_length_pt
+    unit = bond_units / style.bond_length_pt
     picture = Chem.Mol(mol)
     conf = picture.GetConformer()
     for i, (x, y) in enumerate(layout.coordinates):
@@ -76,6 +77,28 @@ def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type) 
     drawer.FinishDrawing()
     data = drawer.GetDrawingText()
     return data.encode("utf-8") if isinstance(data, str) else data
+
+
+def _label_conflicts(svg: bytes, layout: DrawingLayout) -> set[int]:
+    """Catch a bond endpoint clipped inside its own atom glyph, e.g. P=O."""
+    labels, ends = {}, []
+    for path in ET.fromstring(svg).findall(".//{http://www.w3.org/2000/svg}path"):
+        name = path.get("class", "")
+        atom = re.fullmatch(r"atom-(\d+)", name)
+        if atom is None and not name.startswith("bond-"):
+            continue
+        values = [float(x) for x in re.findall(r"-?(?:\d+(?:\.\d*)?|\.\d+)", path.get("d", ""))]
+        if len(values) < 4 or len(values) % 2:
+            continue
+        if atom:
+            xs, ys = values[::2], values[1::2]
+            labels.setdefault(int(atom[1]), []).append((min(xs), min(ys), max(xs), max(ys)))
+        elif len(values) == 4:
+            ends.append((tuple(map(int, re.findall(r"atom-(\d+)", name))), values))
+    inset = 0.05 * layout.canvas.dpi / 72
+    return {index for ids, values in ends for index in ids for left, top, right, bottom in labels.get(index, [])
+            for x, y in zip(values[::2], values[1::2])
+            if left + inset < x < right - inset and top + inset < y < bottom - inset}
 
 
 def _png_resolution(png: bytes, dpi: float) -> bytes:
@@ -113,8 +136,15 @@ def render_formats(mol: Chem.Mol, layout: DrawingLayout, font_path: Path) -> Dra
     with_coordinates = positioned_molecule(mol, layout)
     try:
         prepared = rdMolDraw2D.PrepareMolForDrawing(with_coordinates, addChiralHs=False)
-        svg = _render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DSVG)
-        png = _png_resolution(_render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DCairo), layout.canvas.dpi)
+        for units in (3.6, 2.7, 2.0, 4.5):
+            svg = _render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DSVG, bond_units=units)
+            overlaps = _label_conflicts(svg, layout)
+            if not overlaps:
+                break
+        else:
+            raise FormatError(f"unresolved bond and label collision at atom(s) {sorted(overlaps)}")
+        png = _png_resolution(_render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DCairo,
+                                      bond_units=units), layout.canvas.dpi)
         mdl = Chem.MolToMolBlock(with_coordinates, forceV3000=True).encode("utf-8")
         cdxml = write_cdxml(prepared, layout, font)
         inspect_cdxml(cdxml, mol, layout)

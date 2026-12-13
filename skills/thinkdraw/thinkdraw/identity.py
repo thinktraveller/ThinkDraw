@@ -361,7 +361,11 @@ def _parse_name(name: str, opsin: OpsinConfig | None) -> tuple[Chem.Mol, str]:
     jar = Path(config.jar)
     if not jar.is_file():
         raise _ResolutionError("environment_error", "opsin_jar_missing", f"OPSIN JAR is missing at {jar}.")
-    java = shutil.which(str(config.java))
+    executable = Path(config.java)
+    if executable.is_absolute():
+        java = str(executable) if executable.is_file() else None
+    else:
+        java = shutil.which(str(config.java))
     if java is None:
         raise _ResolutionError("environment_error", "java_missing", "The configured Java executable is unavailable.")
     try:
