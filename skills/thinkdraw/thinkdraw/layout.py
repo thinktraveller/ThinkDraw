@@ -12,6 +12,7 @@ from statistics import median
 from rdkit import Chem
 from rdkit.Chem import rdCoordGen, rdDepictor
 
+from .bridges import arrange
 from .orientation import orient, rotate
 
 
@@ -223,8 +224,13 @@ def generate_layout(mol: Chem.Mol) -> LayoutResult:
     if any(b.GetBondType() == Chem.BondType.DATIVE for b in mol.GetBonds()):
         rules.append("coordination_clearance")
     if len(fragments) == 1 and mol.GetNumHeavyAtoms() >= 5 and not rules:
-        points = orient(mol, points, snap="zigzag", limit=30, direction=("oxygen_x",))
-        rules.append("dominant_zigzag_oxygen_x")
+        alternative = arrange(mol, points, ACS1996.bond_length_pt)
+        if alternative is not None:
+            points, rule = alternative
+            rules.append(rule)
+        else:
+            points = orient(mol, points, snap="zigzag", limit=30, direction=("oxygen_x",))
+            rules.append("dominant_zigzag_oxygen_x")
     else:
         for fragment in fragments:
             if _orient_fragment(mol, fragment, points) and "fragment_orientation" not in rules:

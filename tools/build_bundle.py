@@ -17,7 +17,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_FILES = ("SKILL.md", "agents/openai.yaml", "run.ps1", "run.py", "thinkdraw/cdxml.py",
-               "thinkdraw/formats.py", "thinkdraw/identity.py", "thinkdraw/layout.py", "thinkdraw/orientation.py")
+               "thinkdraw/formats.py", "thinkdraw/identity.py", "thinkdraw/layout.py", "thinkdraw/orientation.py",
+               "thinkdraw/bridges.py")
 RUNTIME_ORIGIN = "8e85fdb775447729248b7e048c403fdbee44f206fff8aba96d19468e16348593"
 OPSIN_VERSION = "2.10.0"
 OPSIN_JAR = f"opsin-cli-{OPSIN_VERSION}-jar-with-dependencies.jar"
