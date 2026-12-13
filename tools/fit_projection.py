@@ -10,8 +10,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fit_bridges import describe
 from fit_orientation import ACS1996, generate_layout, measure_shape, orient, render, rotate, training_pairs
-from thinkdraw.bridges import linkages, options, utility
-from thinkdraw.projection import can_reproject, height_features, negative
+from layout_trials.bridges import linkages, options, utility
+from layout_trials.projection import can_reproject, height_features, negative
 
 
 def choose_base(mol, baseline, mode):

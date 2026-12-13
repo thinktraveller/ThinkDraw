@@ -82,23 +82,12 @@ def _draw(request, output: Path, arial: Path, opsin) -> dict:
 
     result = {**identity.to_dict(), "layout": layout.to_dict(mol)}
     try:
-        initial = render_phase(layout.baseline)
-        try:
-            chosen = initial if layout.baseline == layout.final else render_phase(layout.final)
-        except FontError:
-            raise
-        except FormatError as error:
-            if is_fixed or layout.baseline == layout.final:
-                raise
-            # A proposed projection may change a stereobond on readback.
-            # Reuse the independently verified original, including its files.
-            chosen = initial
-            layout = replace(layout, rules=("rollback_to_baseline",),
-                             fallbacks=layout.fallbacks + (f"proposed layout rejected: {error}",))
+        chosen = render_phase(layout.final)
+        initial = chosen if layout.baseline == layout.final else render_phase(layout.baseline)
         final, baseline = chosen[1], initial[1]
         turns = tuple(f"{phase}_label_clearance_{angle}deg"
                       for phase, angle in (("baseline", initial[2]), ("final", chosen[2])) if angle)
-        if turns or layout.final != chosen[0]:
+        if turns:
             layout = replace(layout, baseline=initial[0], final=chosen[0], rules=layout.rules + turns)
             result["layout"] = layout.to_dict(mol)
     except FontError as error:

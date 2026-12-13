@@ -12,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fit_orientation import ACS1996, axes, generate_layout, measure_shape, orient, render, rotate, training_pairs
-from thinkdraw.bridges import linkages, options, utility
+from layout_trials.bridges import linkages, options, utility
 
 
 def describe(mol, points):

@@ -9,8 +9,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fit_orientation import ACS1996, generate_layout, measure_shape, orient, render, training_pairs
-from thinkdraw.bridges import arrange, geometry, linkages, utility
-from thinkdraw.projection import height_features
+from layout_trials.bridges import arrange, geometry, linkages, utility
+from layout_trials.projection import height_features
 
 
 def train(directory, fingerprint, font):

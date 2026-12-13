@@ -1,4 +1,4 @@
-"""Choose clear two-dimensional projections of ring-linked chains."""
+"""Development-only linker candidates from the unpromoted projection trials."""
 from __future__ import annotations
 
 import math
@@ -7,7 +7,7 @@ from statistics import median
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
-from .orientation import axes, orient, rotate
+from thinkdraw.orientation import axes, orient, rotate
 from .projection import can_reproject, height_features, negative
 
 

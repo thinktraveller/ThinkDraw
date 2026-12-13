@@ -1,4 +1,4 @@
-"""Score both ends and both vertical projections using molecular graph properties.
+"""Score development-only vertical projections using molecular graph properties.
 
 The output is a coordinate proposal for re-drawing from the original graph.
 No stored drawing or finished raster is transformed.
