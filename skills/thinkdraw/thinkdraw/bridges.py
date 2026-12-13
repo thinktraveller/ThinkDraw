@@ -120,3 +120,25 @@ def arrange(mol, points, length):
         pose = [(x, -y) for x, y in pose]
         label += "_carbonyl_up"
     return pose, label
+
+
+def guarded_arrangement(mol, points, length):
+    """Keep the conventional projection unless a bent bridge or a low oxo group warrants a change."""
+    if mol.GetNumAtoms() > 100 or not can_reproject(mol):
+        return None
+    links = linkages(mol)
+    previous = orient(mol, points, snap="zigzag", direction=("oxygen_x",))
+    heights = height_features(mol, previous)
+    if heights["oxo"] < -0.6 and heights["carbonyl"] < -0.3:
+        return arrange(mol, points, length)
+    if not 3 <= len(links) <= 24:
+        return None
+    old = geometry(previous, links, length)
+    if old["tilt"] < 0.05:
+        return None
+    proposal = arrange(mol, points, length)
+    if proposal:
+        new = geometry(proposal[0], links, length)
+        if utility(new, "balanced") - utility(old, "balanced") >= 0.15:
+            return proposal
+    return None
