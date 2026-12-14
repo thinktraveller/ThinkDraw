@@ -32,6 +32,13 @@ def _color_code(value: str) -> tuple[float, ...]:
     return tuple(int(value[index:index + 2], 16) / 255 for index in (1, 3, 5))
 
 
+def _use_node_properties(atom: Chem.Atom) -> bool:
+    # ChemDraw reparses explicit text in preference to the node attributes.
+    # In formula style the 3 in Fe3+ is a subscript, not the charge magnitude.
+    # Leave these labels to the native formatter, which knows the superscripts.
+    return abs(atom.GetFormalCharge()) > 1 or bool(atom.GetIsotope())
+
+
 def _atom_label(atom: Chem.Atom) -> tuple[str, str, str]:
     isotope, charge, hydrogen = atom.GetIsotope(), atom.GetFormalCharge(), atom.GetTotalNumHs()
     if atom.GetAtomicNum() == 6 and atom.GetDegree() and not isotope and not charge and not atom.GetNumRadicalElectrons():
@@ -39,11 +46,12 @@ def _atom_label(atom: Chem.Atom) -> tuple[str, str, str]:
     element = (str(isotope) if isotope else "") + atom.GetSymbol()
     hydrogens = "H" + (str(hydrogen) if hydrogen > 1 else "") if hydrogen else ""
     magnitude = str(abs(charge)) if abs(charge) > 1 else ""
-    sign = ("+" if charge > 0 else "–") if charge else ""
+    # Formula labels require ASCII hyphen-minus. An en dash gives an unparsed atom.
+    sign = ("+" if charge > 0 else "-") if charge else ""
     return element, hydrogens, magnitude + sign
 
 
-def _text(parent: ET.Element, font: FreeTypeFont, position: tuple[float, float], text: str,
+def _text(parent: ET.Element | None, font: FreeTypeFont, position: tuple[float, float], text: str,
           center_offset: float, face: int) -> tuple[float, float, float, float]:
     scale = 10 / font.size
     x, y = position
@@ -52,6 +60,8 @@ def _text(parent: ET.Element, font: FreeTypeFont, position: tuple[float, float],
     baseline = y + (font.getbbox("H", anchor="ls")[3] - font.getbbox("H", anchor="ls")[1]) * scale / 2
     bbox = tuple(edge * scale + (left if i % 2 == 0 else baseline)
                  for i, edge in enumerate(font.getbbox(text, anchor="ls")))
+    if parent is None:
+        return bbox  # Reserve label space even when the reader typesets it.
     node = ET.SubElement(parent, "t", {"p": _numbers(left, baseline), "BoundingBox": _numbers(*bbox),
                                         "Justification": "Left"})
     ET.SubElement(node, "s", {"font": "3", "size": "10", "face": str(face)}).text = text
@@ -90,7 +100,9 @@ def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *
                 data["Charge"] = str(atom.GetFormalCharge())
             if atom.GetIsotope():
                 data["Isotope"] = str(atom.GetIsotope())
-            if atom.GetNumExplicitHs() or atom.GetSymbol() != "C" or atom.GetDegree() == 0:
+            automatic = _use_node_properties(atom)
+            if (atom.GetFormalCharge() or atom.GetIsotope() or atom.GetNumExplicitHs()
+                    or atom.GetSymbol() != "C" or atom.GetDegree() == 0):
                 data["NumHydrogens"] = str(atom.GetTotalNumHs())
             node = ET.SubElement(fragment, "n", data)
             bounds.append((x, y, x, y))
@@ -100,7 +112,8 @@ def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *
             to_left = bool(hydrogens and atom.GetDegree() == 1 and coordinates[atom.GetNeighbors()[0].GetIdx()][0] > x)
             prefix = hydrogens if to_left else ""
             label = prefix + element + ("" if to_left else hydrogens) + charge
-            bounds.append(_text(node, font, (x, y), label, font.getlength(prefix) + font.getlength(element) / 2, 96))
+            offset = font.getlength(prefix) + font.getlength(element) / 2
+            bounds.append(_text(None if automatic else node, font, (x, y), label, offset, 96))
 
         for index in atom_ids:
             for bond in prepared.GetAtomWithIdx(index).GetBonds():
@@ -126,6 +139,30 @@ def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
+def _inspect_atom_label(node: ET.Element, atom: Chem.Atom) -> None:
+    """Check both channels. RDKit can recover Charge even when the label is invalid."""
+    index = atom.GetIdx()
+    charge = atom.GetFormalCharge()
+    if node.get("Charge", "0") != str(charge) or node.get("Isotope", "0") != str(atom.GetIsotope()):
+        raise ValueError(f"CDXML atom {index} has a different charge or isotope")
+    if (charge or atom.GetIsotope()) and node.get("NumHydrogens") != str(atom.GetTotalNumHs()):
+        raise ValueError(f"CDXML atom {index} has a different hydrogen count")
+    if _use_node_properties(atom):
+        if node.find("t") is not None:
+            raise ValueError(f"CDXML atom {index} requires an unambiguous property-based label")
+        return
+    texts = node.findall("t")
+    if not texts and not charge:
+        return
+    if len(texts) != 1 or len(texts[0]) != 1 or texts[0][0].tag != "s":
+        raise ValueError(f"CDXML atom {index} has missing or ambiguous label text")
+    label = texts[0][0].text or ""
+    element, hydrogens, _ = _atom_label(atom)
+    suffix = {0: "", 1: "+", -1: "-"}[charge]
+    if label not in (element + hydrogens + suffix, hydrogens + element + suffix):
+        raise ValueError(f"CDXML atom {index} label disagrees with its chemical properties")
+
+
 def inspect_cdxml(data: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
     """Check ACS attributes, object IDs, label formatting and physical atom centers."""
     if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
@@ -133,6 +170,11 @@ def inspect_cdxml(data: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
     root = ET.fromstring(data.decode("utf-8"))
     if root.tag != "CDXML" or any(item.tag in {"picture", "embeddedobject"} for item in root.iter()):
         raise ValueError("CDXML must contain editable chemical objects")
+    if root.get("InterpretChemically") != "yes" or any(
+        item.get("IgnoreWarnings", "no") != "no" or item.get("InterpretChemically", "yes") != "yes"
+        for item in root.iter()
+    ):
+        raise ValueError("CDXML chemical interpretation and warnings must remain enabled")
     ids = [item.get("id") for item in root.iter() if "id" in item.attrib and item.tag != "font"]
     if len(ids) != len(set(ids)):
         raise ValueError("CDXML contains duplicate object IDs")
@@ -166,6 +208,7 @@ def inspect_cdxml(data: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
         node = nodes.get(str(2 + index))
         if node is None or node.get("Element") != str(atom.GetAtomicNum()):
             raise ValueError(f"CDXML atom {index} does not match the shared mapping")
+        _inspect_atom_label(node, atom)
         position = tuple(map(float, node.get("p", "").split()))
         if len(position) != 2 or not math.dist(position, (x - origin_x, origin_y - y)) < 1e-6:
             raise ValueError(f"CDXML atom {index} has different physical coordinates")
