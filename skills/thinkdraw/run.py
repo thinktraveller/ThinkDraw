@@ -44,10 +44,19 @@ def _parse_json(text):
 
 
 def _draw(request, output: Path, arial: Path, opsin) -> dict:
-    from thinkdraw.formats import FontError, FormatError, LabelCollision, render_formats
+    from thinkdraw.formats import FontError, FormatError, LabelCollision, OutputOptions, render_formats
     from thinkdraw.identity import resolve_identity, resolve_layout_fallback
     from thinkdraw.layout import LayoutError, clearance_rotations, fixed_layout, generate_layout
 
+    # Keep output preferences separate from chemical evidence. The autonomous
+    # assessment still accepts only an opaque sample ID and an InChI.
+    options = OutputOptions()
+    if isinstance(request, dict) and request.get("mode", "daily") in ("daily", "fixed_layout"):
+        try:
+            options = OutputOptions.from_request(request)
+        except ValueError as error:
+            return {"status": "invalid_input", "code": "invalid_output_options", "message": str(error)}
+        request = {key: value for key, value in request.items() if key not in ("color", "formats")}
     identity = resolve_identity(request, opsin=opsin)
     if identity.status != "resolved":
         return identity.to_dict()
@@ -69,18 +78,19 @@ def _draw(request, output: Path, arial: Path, opsin) -> dict:
 
     def render_phase(original):
         try:
-            return original, render_formats(mol, original, arial), 0
+            return original, render_formats(mol, original, arial, options=options), 0
         except LabelCollision:
             if is_fixed:
                 raise
             for degrees, alternative in clearance_rotations(original):
                 try:
-                    return alternative, render_formats(mol, alternative, arial), degrees
+                    return alternative, render_formats(mol, alternative, arial, options=options), degrees
                 except LabelCollision:
                     continue
             raise
 
-    result = {**identity.to_dict(), "layout": layout.to_dict(mol)}
+    result = {**identity.to_dict(), "layout": layout.to_dict(mol),
+              "output_options": {"color": options.color, "formats": list(options.formats)}}
     try:
         chosen = render_phase(layout.final)
         initial = chosen if layout.baseline == layout.final else render_phase(layout.baseline)
@@ -101,7 +111,7 @@ def _draw(request, output: Path, arial: Path, opsin) -> dict:
     }
     result.update(status="success", files={name: sha256(data).hexdigest() for name, data in files.items()},
                   font={"sha256": final.font_sha256, "properties": asdict(layout.final.style)},
-                  native_cdxml_validation="not_run")
+                  native_cdxml_validation="not_run" if "cdxml" in options.formats else "not_requested")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".thinkdraw-", dir=output.parent) as temporary:
         staging = Path(temporary) / "drawing"
@@ -134,7 +144,8 @@ def _batch(source: Path, output: Path, arial: Path, opsin) -> dict:
                     result = _draw(row, staging / directory, arial, opsin)
                 if result["status"] == "success":
                     rows.append({"line": line_no, "directory": directory, "status": "success",
-                                 "sample_id": result.get("sample_id"), "source": result.get("source")})
+                                 "sample_id": result.get("sample_id"), "source": result.get("source"),
+                                 "output_options": result["output_options"]})
                 else:
                     rows.append({"line": line_no, **result})
         if not rows:

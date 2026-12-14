@@ -10,6 +10,7 @@ from PIL.ImageFont import FreeTypeFont
 from rdkit import Chem
 
 from .layout import ACS1996, DrawingLayout
+from .palette import ELEMENT_RGB, cdxml_channels
 
 
 _STYLE = {
@@ -68,7 +69,8 @@ def _text(parent: ET.Element | None, font: FreeTypeFont, position: tuple[float, 
     return bbox
 
 
-def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *, caption: str = "") -> bytes:
+def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *,
+                caption: str = "", color: bool = True) -> bytes:
     """Serialize the same atom centers and wedge directions used for depiction."""
     canvas = layout.canvas
     width = canvas.width_px * 72 / canvas.dpi
@@ -82,8 +84,9 @@ def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *
                                 "FractionalWidths": "yes", "InterpretChemically": "yes",
                                 "ShowTerminalCarbonLabels": "no", "ShowNonTerminalCarbonLabels": "no"})
     colors = ET.SubElement(root, "colortable")
-    for color in (canvas.background, "#000000"):
-        ET.SubElement(colors, "color", dict(zip(("r", "g", "b"), map(str, _color_code(color)))))
+    for value in (canvas.background, "#000000"):
+        ET.SubElement(colors, "color", dict(zip(("r", "g", "b"), map(str, _color_code(value)))))
+    color_ids = {}
     fonts = ET.SubElement(root, "fonttable")
     ET.SubElement(fonts, "font", {"id": "3", "charset": "iso-8859-1", "name": "Arial"})
     page = ET.SubElement(root, "page", {"id": "1", "BoundingBox": bound, "WidthPages": "1", "HeightPages": "1"})
@@ -114,6 +117,15 @@ def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *
             label = prefix + element + ("" if to_left else hydrogens) + charge
             offset = font.getlength(prefix) + font.getlength(element) / 2
             bounds.append(_text(None if automatic else node, font, (x, y), label, offset, 96))
+            rgb = ELEMENT_RGB.get(atom.GetAtomicNum())
+            if color and rgb and rgb != (0, 0, 0):
+                if rgb not in color_ids:
+                    # CDXML reserves indices 0 and 1 for foreground and background.
+                    color_ids[rgb] = str(len(colors) + 2)
+                    ET.SubElement(colors, "color", cdxml_channels(rgb))
+                # A property-only ion has no text child. Its node still needs color.
+                for item in node.iter():
+                    item.set("color", color_ids[rgb])
 
         for index in atom_ids:
             for bond in prepared.GetAtomWithIdx(index).GetBonds():
@@ -163,7 +175,7 @@ def _inspect_atom_label(node: ET.Element, atom: Chem.Atom) -> None:
         raise ValueError(f"CDXML atom {index} label disagrees with its chemical properties")
 
 
-def inspect_cdxml(data: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
+def inspect_cdxml(data: bytes, mol: Chem.Mol, layout: DrawingLayout, *, color: bool | None = None) -> None:
     """Check ACS attributes, object IDs, label formatting and physical atom centers."""
     if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
         raise ValueError("CDXML validation accepts XML without DTDs or entity declarations")
@@ -202,6 +214,10 @@ def inspect_cdxml(data: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
     bonds = root.findall("./page/fragment/b")
     if len(nodes) != mol.GetNumAtoms() or len(bonds) != mol.GetNumBonds():
         raise ValueError("CDXML atom or bond count differs from the input structure")
+    if color is not None:
+        table = {str(i): row.attrib for i, row in enumerate(root.findall("./colortable/color"), 2)}
+        if any(bond.get("color", "0") != "0" for bond in bonds):
+            raise ValueError("CDXML bonds must keep the foreground color")
     origin_x, origin_y = layout.canvas.origin_pt
     for index, (x, y) in enumerate(layout.coordinates):
         atom = mol.GetAtomWithIdx(index)
@@ -209,6 +225,16 @@ def inspect_cdxml(data: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
         if node is None or node.get("Element") != str(atom.GetAtomicNum()):
             raise ValueError(f"CDXML atom {index} does not match the shared mapping")
         _inspect_atom_label(node, atom)
+        if color is not None:
+            rgb = ELEMENT_RGB.get(atom.GetAtomicNum()) if color else None
+            ref = node.get("color", "0")
+            if rgb and rgb != (0, 0, 0):
+                if table.get(ref) != cdxml_channels(rgb):
+                    raise ValueError(f"CDXML atom {index} has the wrong element color")
+            elif ref != "0":
+                raise ValueError(f"CDXML atom {index} must keep the foreground color")
+            if any(item.get("color", "0") != ref for item in node.iter()):
+                raise ValueError(f"CDXML atom {index} has inconsistent label colors")
         position = tuple(map(float, node.get("p", "").split()))
         if len(position) != 2 or not math.dist(position, (x - origin_x, origin_y - y)) < 1e-6:
             raise ValueError(f"CDXML atom {index} has different physical coordinates")

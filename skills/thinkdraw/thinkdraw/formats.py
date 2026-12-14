@@ -1,4 +1,4 @@
-"""Render and cross-check four files from a shared two-dimensional layout."""
+"""Render selected files from a shared two-dimensional layout."""
 
 from __future__ import annotations
 
@@ -20,6 +20,10 @@ from rdkit.Geometry import Point2D
 from .cdxml import inspect_cdxml, write_cdxml
 from .identity import molecule_identity
 from .layout import DrawingLayout, positioned_molecule
+from .palette import DRAWING_PALETTE
+
+
+FORMATS = ("svg", "png", "mol", "cdxml")
 
 
 class FormatError(ValueError):
@@ -40,7 +44,31 @@ class DrawingFiles:
     font_sha256: str
 
 
-def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type, *, bond_units=3.6) -> bytes:
+@dataclass(frozen=True)
+class OutputOptions:
+    color: bool = True
+    formats: tuple[str, ...] = FORMATS
+
+    @classmethod
+    def from_request(cls, request: dict) -> OutputOptions:
+        color = request.get("color", True)
+        if not isinstance(color, bool):
+            raise ValueError("color must be true or false")
+        if "formats" not in request:
+            return cls(color)
+        values = request["formats"]
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, list) or not values or not all(isinstance(v, str) for v in values):
+            raise ValueError("formats must be a format name or a nonempty list of names")
+        selected = tuple(dict.fromkeys(v.strip().lower().removeprefix(".") for v in values))
+        if not set(selected).issubset(FORMATS):
+            raise ValueError("supported formats are svg, png, mol and cdxml")
+        return cls(color, selected)
+
+
+def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type, *,
+            bond_units=3.6, color: bool = False) -> bytes:
     canvas, style = layout.canvas, layout.style
     scale = canvas.dpi / 72
     # SetScale in the pinned RDKit version uses an internal text scale bounded
@@ -65,6 +93,10 @@ def _render(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, drawer_type, 
     opts.centreMoleculesBeforeDrawing = False
     opts.padding = 0
     opts.useBWAtomPalette()
+    if color:
+        opts.updateAtomPalette(DRAWING_PALETTE)
+        opts.singleColourBonds = True
+        opts.singleColourWedgeBonds = True
     opts.setBackgroundColour(tuple(int(canvas.background[i:i+2], 16) / 255 for i in (1, 3, 5)))
     left, top = canvas.origin_pt
     bottom = top - canvas.height_px / scale
@@ -133,44 +165,61 @@ def _png_resolution(png: bytes, dpi: float) -> bytes:
     return b"".join(result)
 
 
-def render_formats(mol: Chem.Mol, layout: DrawingLayout, font_path: Path) -> DrawingFiles:
-    """Keep every format in memory until all graph, geometry and format checks pass."""
+def render_formats(mol: Chem.Mol, layout: DrawingLayout, font_path: Path, *,
+                   options: OutputOptions = OutputOptions()) -> DrawingFiles:
+    """Verify the requested files before publishing any of them."""
+    selected = options.formats
+    if not selected or not set(selected).issubset(FORMATS) or not isinstance(options.color, bool):
+        raise FormatError("invalid output options")
     if layout.canvas.width_px * layout.canvas.height_px > 32_000_000:
         raise FormatError("drawing exceeds 32,000,000 pixels")
     font_path = font_path.resolve()
     try:
         font_hash = sha256(font_path.read_bytes()).hexdigest()
-        font = ImageFont.truetype(str(font_path), 100)
+        # Match the offline bundle even if the host PATH exposes optional RAQM
+        # shaping libraries. These atom labels use simple Latin formula text.
+        font = ImageFont.truetype(str(font_path), 100, layout_engine=ImageFont.Layout.BASIC)
     except (OSError, ValueError) as error:
         raise FontError(f"could not load Arial: {error}") from error
     if font.getname() != ("Arial", "Regular"):
         raise FontError(f"required Arial Regular, got {' '.join(font.getname())}")
 
     with_coordinates = positioned_molecule(mol, layout)
+    files = {}
     try:
         prepared = rdMolDraw2D.PrepareMolForDrawing(with_coordinates, addChiralHs=False)
+        # Keep the same collision-free pose for every selection. The SVG probe
+        # stays in memory when the request does not include an SVG file.
         for units in (3.6, 2.7, 2.0, 4.5):
-            svg = _render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DSVG, bond_units=units)
+            svg = _render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DSVG,
+                          bond_units=units, color=options.color)
             overlaps = _label_conflicts(svg, layout)
             if not overlaps:
                 break
         else:
             raise LabelCollision(f"unresolved bond and label collision at atom(s) {sorted(overlaps)}")
-        png = _png_resolution(_render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DCairo,
-                                      bond_units=units), layout.canvas.dpi)
-        mdl = Chem.MolToMolBlock(with_coordinates, forceV3000=True).encode("utf-8")
-        cdxml = write_cdxml(prepared, layout, font)
-        inspect_cdxml(cdxml, mol, layout)
-        _check_visual_files(svg, png, layout)
-        _check_round_trips(mdl, cdxml, mol, layout)
+        if "svg" in selected:
+            files["svg"] = svg
+        if "png" in selected:
+            png = _render(prepared, layout, font_path, rdMolDraw2D.MolDraw2DCairo,
+                          bond_units=units, color=options.color)
+            files["png"] = _png_resolution(png, layout.canvas.dpi)
+        _check_visual_files(svg, files.get("png"), layout)
+        if "mol" in selected:
+            files["mol"] = Chem.MolToMolBlock(with_coordinates, forceV3000=True).encode("utf-8")
+            _check_mol(files["mol"], mol, layout)
+        if "cdxml" in selected:
+            files["cdxml"] = write_cdxml(prepared, layout, font, color=options.color)
+            inspect_cdxml(files["cdxml"], mol, layout, color=options.color)
+            _check_cdxml_identity(files["cdxml"], mol)
     except FormatError:
         raise
     except (RuntimeError, ValueError, OSError, ET.ParseError) as error:
         raise FormatError(str(error)) from error
-    return DrawingFiles({"svg": svg, "png": png, "mol": mdl, "cdxml": cdxml}, font_hash)
+    return DrawingFiles({ext: files[ext] for ext in selected}, font_hash)
 
 
-def _check_visual_files(svg: bytes, png: bytes, layout: DrawingLayout) -> None:
+def _check_visual_files(svg: bytes, png: bytes | None, layout: DrawingLayout) -> None:
     width, height = layout.canvas.width_px, layout.canvas.height_px
     rendered = ET.fromstring(svg)
     if rendered.tag != "{http://www.w3.org/2000/svg}svg" or (
@@ -179,6 +228,8 @@ def _check_visual_files(svg: bytes, png: bytes, layout: DrawingLayout) -> None:
         raise FormatError("SVG did not preserve the declared canvas")
     if not rendered.findall(".//{http://www.w3.org/2000/svg}path"):
         raise FormatError("SVG contains no structure strokes or glyphs")
+    if png is None:
+        return
     with Image.open(BytesIO(png)) as image:
         image.load()
         if image.format != "PNG" or image.size != (width, height):
@@ -187,19 +238,21 @@ def _check_visual_files(svg: bytes, png: bytes, layout: DrawingLayout) -> None:
             raise FormatError("PNG contains no visible structure")
 
 
-def _check_round_trips(mdl: bytes, cdxml: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
-    reference = molecule_identity(mol)
+def _check_mol(mdl: bytes, mol: Chem.Mol, layout: DrawingLayout) -> None:
     read_mdl = Chem.MolFromMolBlock(mdl.decode("utf-8"), removeHs=False)
-    if read_mdl is None or molecule_identity(read_mdl) != reference:
+    if read_mdl is None or molecule_identity(read_mdl) != molecule_identity(mol):
         raise FormatError("MOL readback has a different chemical identity")
     xy = read_mdl.GetConformer().GetPositions()[:, :2]
     if any(math.dist(want, got) > 1e-4 for want, got in zip(layout.coordinates, xy, strict=True)):
         raise FormatError("MOL readback has different two-dimensional coordinates")
+
+
+def _check_cdxml_identity(cdxml: bytes, mol: Chem.Mol) -> None:
     fragments = Chem.MolsFromCDXML(cdxml.decode("utf-8"), removeHs=False)
     if not fragments:
         raise FormatError("CDXML readback yielded no editable fragments")
     combined = fragments[0]
     for fragment in fragments[1:]:
         combined = Chem.CombineMols(combined, fragment)
-    if molecule_identity(combined) != reference:
+    if molecule_identity(combined) != molecule_identity(mol):
         raise FormatError("CDXML readback has a different chemical identity")
