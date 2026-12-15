@@ -16,7 +16,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_FILES = ("SKILL.md", "agents/openai.yaml", "run.ps1", "run.py", "thinkdraw/cdxml.py",
+SKILL_FILES = ("SKILL.md", "agents/openai.yaml", "run.ps1", "run.py", "runtime.lock.json",
+               "scripts/runtime.ps1", "scripts/prepare_runtime.py", "thinkdraw/cdxml.py",
                "thinkdraw/formats.py", "thinkdraw/identity.py", "thinkdraw/layout.py",
                "thinkdraw/orientation.py", "thinkdraw/palette.py")
 RUNTIME_ORIGIN = "8e85fdb775447729248b7e048c403fdbee44f206fff8aba96d19468e16348593"
@@ -173,6 +174,28 @@ def link_java(root: Path, jdk: Path, jar: Path) -> dict:
     }
 
 
+def build_lightweight(output: Path) -> str:
+    """Only package the entry point, pinned dependency lock and drawing engine."""
+    output = output.resolve()
+    sidecar = output.with_name(output.name + ".sha256")
+    if output.exists() or sidecar.exists():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".thinkdraw-build-", dir=output.parent) as scratch:
+        target = Path(scratch) / "thinkdraw.zip"
+        with ZipFile(target, "x") as archive:
+            for name in SKILL_FILES:
+                data = (ROOT / "skills/thinkdraw" / name).read_bytes().replace(b"\r\n", b"\n")
+                item = ZipInfo("thinkdraw/" + name, date_time=(2026, 1, 1, 0, 0, 0))
+                item.create_system = 0
+                archive.writestr(item, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+        fingerprint = digest(target)
+        target.rename(output)
+        with sidecar.open("x", encoding="utf-8") as stream:
+            stream.write(f"{fingerprint}  {output.name}\n")
+    return fingerprint
+
+
 def refresh_archive(output: Path, runtime_zip: Path) -> str:
     """Rebuild the skill from the checkout plus only the pinned runtime and notices."""
     if digest(runtime_zip) != RUNTIME_ORIGIN:
@@ -262,10 +285,15 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--jdk", type=Path, help="installed JDK 17 directory")
     source.add_argument("--runtime-zip", type=Path, help="verified local Windows x64 runtime source")
+    source.add_argument("--lightweight", action="store_true", help="install dependencies on first use")
     parser.add_argument("--output", type=Path, required=True, help="new .zip file path")
     args = parser.parse_args()
-    result = (refresh_archive(args.output, args.runtime_zip) if args.runtime_zip else
-              build_archive(args.output, args.jdk.resolve()))
+    if args.lightweight:
+        result = build_lightweight(args.output)
+    elif args.runtime_zip:
+        result = refresh_archive(args.output, args.runtime_zip)
+    else:
+        result = build_archive(args.output, args.jdk.resolve())
     print(f"{result}  {args.output}")
     return 0
 

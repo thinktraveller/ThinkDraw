@@ -1,13 +1,20 @@
 ---
 name: thinkdraw
-description: 在 Windows x64 从完整 InChI 或标准英文名离线绘制单个或批量二维分子结构。默认按元素着色，同时生成 SVG、PNG、二维 MOL 和可编辑的 ACS Document 1996 CDXML，按文件格式分目录交付。可指定黑白或只导出所需格式。
+description: 在 Windows x64 从完整 InChI 或标准英文名绘制单个或批量二维分子结构。首次使用可选择下载源并自动配置项目内环境，随后离线绘图。默认按元素着色，同时生成 SVG、PNG、二维 MOL 和可编辑的 ACS Document 1996 CDXML，按文件格式分目录交付。可指定黑白或只导出所需格式。
 ---
 
 # ThinkDraw
 
-本地实验版，适用于 Windows x64。解压后保留整个 `thinkdraw` 目录，使用随包的 Python、RDKit、Java 和 OPSIN。系统需已安装 Arial Regular。无需上传结构、连接外网或启动 ChemDraw。
+本地实验版，适用于 Windows x64。解压时保留整个 `thinkdraw` 目录，放入宿主的 Skills 目录后在新会话中用 `$thinkdraw` 调用，也可直接运行 `run.ps1`。需要 PowerShell、Arial Regular 和首次下载用的 Windows `curl.exe`。无需自行安装 Python、Java、Conda 或 ChemDraw。结构和绘图结果始终在本地处理。
 
-安装时将完整的 `thinkdraw` 目录放入用户的 Skills 目录，确认 `thinkdraw/SKILL.md` 与 `thinkdraw/run.ps1` 同级。更新前保留旧目录，避免跨版本混放文件。在新会话中用 `$thinkdraw` 调用。安装前也可以直接运行脚本。随包依赖、来源、许可提示和文件摘要见 `bundle-manifest.json`。
+## 首次使用和环境恢复
+
+1. 选择当前绘图项目的根目录作为 `-ProjectRoot`，保持各次调用一致。没有明确项目时使用当前工作区根目录。不要选共享 Skill 目录、用户主目录、临时请求目录或每次变化的输出目录。脚本省略此参数时使用当前工作目录。
+2. 宿主调用时带 `-NoPrompt`，直接运行原绘图请求。入口优先检测完整离线包的 `runtime/`，其次校验项目的 `.thinkdraw/`。已有可用环境会直接绘图。不要提前询问下载源。
+3. 仅当返回 `code=source_required`（退出码 2）且允许联网时，在对话中询问用户「本项目需要下载约 93 MiB 的 ThinkDraw 依赖，安装后约占 213 MiB。使用国内镜像、官方源，还是取消？」同时说明实际的项目路径。如果用户已为本次安装明确选源，直接沿用。国内镜像使用华为云和阿里云，官方源使用 Python 官网、PyPI 和 Maven Central。分别在原命令后添加 `-Source mirror` 或 `-Source official`，保留请求、输出目录和 `-Batch` 等参数。等待安装完成，脚本会自动继续绘图。用户取消或未选择时停止下载，不替用户选择或自动切源。
+4. 依赖的版本和 SHA-256 见 `runtime.lock.json`。下载失败后可使用同一命令重试，已验证的文件可以复用。不要绕过哈希、TLS 或隔离检查。环境损坏时会重新询问，修复成功后旧副本留在该项目的 `.thinkdraw/damaged-*`。更新 Skill 时保留项目内的环境。不要将 `.thinkdraw/` 加入版本库或交付文件。
+
+终端直接运行时可省略 `-NoPrompt`，缺少环境时按提示选择。只读检查使用 `-Check`，仅安装或验证使用 `-Setup`，禁止下载使用 `-Offline`。完整离线包的清单见 `bundle-manifest.json`。
 
 ## 选择颜色和格式
 
@@ -36,7 +43,7 @@ description: 在 Windows x64 从完整 InChI 或标准英文名离线绘制单�
 通过本文件同目录的 `run.ps1` 运行。请求文件与尚不存在的输出目录均使用绝对路径。
 
 ```powershell
-& '<skill directory>\run.ps1' '<request.json>' '<new output directory>'
+& '<skill directory>\run.ps1' '<request.json>' '<new output directory>' -ProjectRoot '<project root>' -NoPrompt
 ```
 
 ## 按格式交付
@@ -67,7 +74,7 @@ description: 在 Windows x64 从完整 InChI 或标准英文名离线绘制单�
 批量输入为 UTF-8 JSONL，每行一份独立请求。将整批指定的 `color` 或 `formats` 写入每个适用的请求，单行有明确要求时按该行要求处理。调用 `run.ps1` 时追加 `-Batch`。读取 `batch.json`，按行号汇报。遇到 `incomplete` 时保留成功行的 `item-00001` 等目录，列出待核和失败行。请勿将成功行计为整批通过。
 
 ```powershell
-& '<skill directory>\run.ps1' '<requests.jsonl>' '<new output directory>' -Batch
+& '<skill directory>\run.ps1' '<requests.jsonl>' '<new output directory>' -Batch -ProjectRoot '<project root>' -NoPrompt
 ```
 
 自主评测只接收 `mode=autonomous`、不透明的 `sample_id` 和完整 `inchi`，沿用默认着色及全部四种格式。固定布局使用 `mode=fixed_layout`，另附获准的 `layout`、原子映射和导出条件。固定布局可在请求顶层指定 `color` 和 `formats`，正式评测保留四格式。绘图时不查阅目标图。CDXML 已提供独立离线读回检查。原生编辑性需另行验证，若获准使用 ChemDraw，仅在临时副本上检查打开和选中结构对象。

@@ -368,9 +368,13 @@ def _parse_name(name: str, opsin: OpsinConfig | None) -> tuple[Chem.Mol, str]:
         java = shutil.which(str(config.java))
     if java is None:
         raise _ResolutionError("environment_error", "java_missing", "The configured Java executable is unavailable.")
+    # The portable download uses the Maven distribution. Offline bundles
+    # retain the standalone JAR and its original invocation.
+    launch = (["-cp", str(jar.parent / "*"), "uk.ac.cam.ch.wwmm.opsin.Cli"]
+              if jar.name == "opsin-cli-2.10.0.jar" else ["-jar", str(jar)])
     try:
         result = subprocess.run(
-            [java, "-Dfile.encoding=UTF-8", "-jar", str(jar), "-o", "extendedsmi"],
+            [java, "-Dfile.encoding=UTF-8", *launch, "-o", "extendedsmi"],
             input=f"{name}\n", capture_output=True, encoding="utf-8", errors="replace",
             timeout=config.timeout_seconds, check=False,
         )

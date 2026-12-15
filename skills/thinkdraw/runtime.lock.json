@@ -1,0 +1,79 @@
+{
+  "tree_sha256": "627f1b4f7a8d0e0b2a94730f22a3353d9d8c650f191b9670241aaf052602ef21",
+  "python": {
+    "path": "3.12.10/python-3.12.10-embed-amd64.zip",
+    "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+  },
+  "wheels": [
+    {
+      "path": "d1/71/b1ce51834c21020d189332979d38ba7350eb6cd7ca8c8ec424a663b0ca6f/numpy-2.5.5-cp312-cp312-win_amd64.whl",
+      "sha256": "919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30"
+    },
+    {
+      "path": "ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl",
+      "sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b"
+    },
+    {
+      "path": "50/b6/c98334205a77f01c757192f32055c5ebc50ee698d7d3016c26431a5efd69/rdkit-2026.9.3-cp312-cp312-win_amd64.whl",
+      "sha256": "1d66259bbb8e3cbe2d1be121307de042c06d8c8943c616ab2815bbe672140348"
+    },
+    {
+      "path": "98/33/be9ef68901200813fc174a06758b4ae48ca4eb58fa783280dd879d5fd048/msvc_runtime-14.51.36231-cp312-cp312-win_amd64.whl",
+      "sha256": "89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222"
+    },
+    {
+      "path": "ca/14/4baef08289d39b90bf31229b194b517c46e4b50dc5037ce54fa23db5fbb6/jdk4py-25.0.5.1-py3-none-win_amd64.whl",
+      "sha256": "faeb2e188e003a67c0b91a17a00f95ae0cf0e2f0803892d1e44c410eca0a08db"
+    }
+  ],
+  "jars": [
+    {
+      "path": "uk/ac/cam/ch/opsin/opsin-cli/2.10.0/opsin-cli-2.10.0.jar",
+      "sha256": "b4d885fc23b708b722e0563597b3774e5dab32187d5d35afa9a49fec71ce9b45"
+    },
+    {
+      "path": "uk/ac/cam/ch/opsin/opsin-inchi/2.10.0/opsin-inchi-2.10.0.jar",
+      "sha256": "2d54f7954c8859da4e75ac860e656ed1295cbdab03fb215fada06d62e24177d8"
+    },
+    {
+      "path": "uk/ac/cam/ch/opsin/opsin-core/2.10.0/opsin-core-2.10.0.jar",
+      "sha256": "bdd5e328294dfab581ff1841813fc15a222fd5370d62419a70b1d69bd40bea7e"
+    },
+    {
+      "path": "dk/brics/automaton/1.13-1/automaton-1.13-1.jar",
+      "sha256": "aab8810db206bf2e26f3760c705be82a031aebc1089ebb274b7c674d628fd90d"
+    },
+    {
+      "path": "com/fasterxml/woodstox/woodstox-core/7.3.0/woodstox-core-7.3.0.jar",
+      "sha256": "246cb4845991ab52196ef90ee8a361164512b5cc7ec0547c9fab8f3db75f2679"
+    },
+    {
+      "path": "net/java/dev/msv/xsdlib/2022.7/xsdlib-2022.7.jar",
+      "sha256": "db2e8843cc44a18a739936990c8c2ad42ebf61d98c010d6a26b0383067e7b900"
+    },
+    {
+      "path": "com/sun/xml/bind/jaxb/isorelax/20090621/isorelax-20090621.jar",
+      "sha256": "842b8eef4d1819521a7c3180837ed5438fd08f1f7e6fd3bcc30227c435904db2"
+    },
+    {
+      "path": "org/codehaus/woodstox/stax2-api/4.3.1/stax2-api-4.3.1.jar",
+      "sha256": "1953d9d443149769c8418fd4fb69284ba2f98adbbed304e9a050c360e28541c6"
+    },
+    {
+      "path": "commons-io/commons-io/2.22.0/commons-io-2.22.0.jar",
+      "sha256": "2b9a7b1f726fb86216dbd2c8321eabe0221dbd5b1be81c18e1cb53811b104758"
+    },
+    {
+      "path": "commons-cli/commons-cli/1.11.0/commons-cli-1.11.0.jar",
+      "sha256": "8f7f8605d68e15bf32db61ec94eac6fdafc51b1bdbe1e0e0802b57d23f387792"
+    },
+    {
+      "path": "org/apache/logging/log4j/log4j-core/2.25.5/log4j-core-2.25.5.jar",
+      "sha256": "050c4f85deb48b055e9c041ac39043fbb79ce477841a11a1eb2969c86c6a0072"
+    },
+    {
+      "path": "org/apache/logging/log4j/log4j-api/2.25.5/log4j-api-2.25.5.jar",
+      "sha256": "64777f73ea0b3104c04eb82befbdccc30a425a19e83ad06cb2f93aa303511863"
+    }
+  ]
+}
