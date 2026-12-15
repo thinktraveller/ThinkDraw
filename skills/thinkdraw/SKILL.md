@@ -1,6 +1,6 @@
 ---
 name: thinkdraw
-description: 在 Windows x64 从完整 InChI 或标准英文名离线绘制单个或批量二维分子结构。默认按元素着色并输出 SVG、PNG、二维 MOL 和可编辑的 ACS Document 1996 CDXML，可指定黑白或只导出所需格式。
+description: 在 Windows x64 从完整 InChI 或标准英文名离线绘制单个或批量二维分子结构。默认按元素着色，同时生成 SVG、PNG、二维 MOL 和可编辑的 ACS Document 1996 CDXML，按文件格式分目录交付。可指定黑白或只导出所需格式。
 ---
 
 # ThinkDraw
@@ -13,9 +13,10 @@ description: 在 Windows x64 从完整 InChI 或标准英文名离线绘制单�
 
 日常绘图时直接按以下规则构造请求，无需用户先选择颜色或格式。
 
-- 未指定时，默认按 ChemDraw 23.1.1.3 的 By Element 配色输出 SVG、PNG、MOL、CDXML。SVG、PNG、CDXML 的原子标签和电荷按元素着色，键线及无专色的元素用黑色。MOL 记录化学结构及二维坐标，不写入显示配色。
+- **用户没有明确限定输出格式时，单个结构和批量中的每个结构都必须同时生成并交付 SVG、PNG、二维 MOL 和可编辑的 CDXML。** 此时省略 `formats`。仅展示预览图或缺少 CDXML 都不算完成。不要根据输入扩展名、用途或结构复杂度自行缩减格式。
+- 默认使用 ChemDraw 23.1.1.3 的 By Element 配色。SVG、PNG、CDXML 的原子标签和电荷按元素着色，键线及无专色的元素用黑色。MOL 记录化学结构及二维坐标，不写入显示配色。
 - 用户要求不着色、黑白或单色时设置 `"color": false`。只指定格式时保留默认着色，只指定颜色时保留全部四种格式。
-- 用户指定输出格式时，把明确要求的格式写入 `formats` 数组，如 `"formats": ["png", "cdxml"]`。格式名不区分大小写。不要为预览额外导出未请求的文件。输入资料的文件扩展名不代表用户指定的输出格式。
+- 用户指定输出格式时，把明确要求的格式写入 `formats` 数组，如 `"formats": ["png", "cdxml"]`。格式名不区分大小写。不要为预览额外导出未请求的文件。
 - 一个请求绘制一个结构，可含盐或多个组分。批量绘图逐项输出。目前不支持反应式、机理弯箭、条件标注或多步路线的自动复现。
 
 ## 单个结构
@@ -38,11 +39,28 @@ description: 在 Windows x64 从完整 InChI 或标准英文名离线绘制单�
 & '<skill directory>\run.ps1' '<request.json>' '<new output directory>'
 ```
 
-成功后按 `result.json` 的 `output_options` 和 `files` 核对并链接 `final/` 下实际生成的所有成图。默认提供 `structure.svg`、`structure.png`、`structure.mol` 和 `structure.cdxml`。有 PNG 时展示成图，用户限定格式时只交付所选格式。说明实际来源、名称回退原因和核对结果。可附上 `result.json` 供追溯。`baseline/` 存放初始布局。请保留记录中的分辨率和坐标单位。
+## 按格式交付
+
+**最终文件、压缩包和回复中的链接均按文件格式归类。** 交付目录是输出根目录下的 `deliverables/`。按实际生成的格式提供文件或文件夹链接，打包时保留格式子目录。只有选中 PNG 时才展示 PNG 预览。说明实际来源、名称回退原因和核对结果。
+
+| 格式 | 单个结构 | 批量示例（第 1 行） |
+| --- | --- | --- |
+| CDXML | `CDXML/structure.cdxml` | `CDXML/item-00001.cdxml` |
+| MOL | `MOL/structure.mol` | `MOL/item-00001.mol` |
+| PNG | `PNG/structure.png` | `PNG/item-00001.png` |
+| SVG | `SVG/structure.svg` | `SVG/item-00001.svg` |
+
+单次读取 `result.json`，批量读取 `batch.json` 的成功行。按 `output_options` 核对 `deliverables` 中相对输出根目录的路径，并用对应 `result.json` 的 `files` 中 `final/structure.*` 摘要检查交付文件。保留 `baseline/`、`final/` 和逐行目录供复核，不要把底图和逐行副本混入交付包。请保留记录中的分辨率和坐标单位。
 
 遇到 `needs_review` 时，说明冲突或歧义并询问缺失依据。遇到 `invalid_input`、`generation_failed` 或 `environment_error` 时，说明错误码和具体原因。所有选定格式均导出且通过核对后才算成功。
 
 常用名可能无法解析。可用 `{"mode":"daily","name":"2-acetyloxybenzoic acid","formula":"C9H8O4"}` 试画。收到未解析的名称时，先索取系统命名或完整 InChI。保留用户给出的核验条件，避免为通过检查而删除冲突项。
+
+## 复杂结构和 CDXML
+
+自动布局会检查原子间距、原子与非相连键的距离以及可能隐去碳原子的近共线单键，必要时尝试环模板或 CoordGen。查看 `layout.method` 与 `layout.fallbacks` 了解选择原因。CDXML 会尽量避免楔键连接两个立体中心，改用同一中心的其他单键并重算楔键方向。固定坐标发生冲突时报告原子编号，禁止自行重排。
+
+处理外部拼版或缩放后的 CDXML 时，单图通过不能代替整页核对。检查最终尺寸下的重叠、共线和楔键，逐片段核对连接关系、电荷和立体构型。保留化学解释和警告，不要用隐藏警告、删除立体信息或改成图片来消除红标。离线读回与 ChemDraw 原生验证分开报告，未做原生验证时明确说明。
 
 ## 批量与评测
 

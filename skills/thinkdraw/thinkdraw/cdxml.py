@@ -33,6 +33,36 @@ def _color_code(value: str) -> tuple[float, ...]:
     return tuple(int(value[index:index + 2], 16) / 255 for index in (1, 3, 5))
 
 
+def _stereo_displays(prepared: Chem.Mol) -> dict[int, tuple[int, str]]:
+    """Choose a narrow end and style without changing the graph or its atom order."""
+    displays = {b.GetIdx(): (b.GetBeginAtomIdx(), _WEDGE[b.GetBondDir()])
+                for b in prepared.GetBonds() if b.GetBondDir() in _WEDGE}
+    centers = {a.GetIdx() for a in prepared.GetAtoms()
+               if a.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED}
+    scratch = None
+    for index, (start, _) in tuple(displays.items()):
+        if prepared.GetBondWithIdx(index).GetEndAtomIdx() not in centers:
+            continue
+        # A wedge spanning two stereocenters is ambiguous in ChemDraw. Prefer
+        # an exposed substituent and recompute parity for that specific bond.
+        candidates = [b for b in prepared.GetAtomWithIdx(start).GetBonds()
+                      if b.GetBondType() == Chem.BondType.SINGLE and b.GetBondDir() == Chem.BondDir.NONE
+                      and b.GetIdx() not in displays and b.GetOtherAtomIdx(start) not in centers]
+        if not candidates:
+            raise ValueError(f"CDXML atom {start} has no unambiguous single bond for a stereo wedge")
+        target = min(candidates, key=lambda b: (b.IsInRing(), prepared.GetAtomWithIdx(
+            b.GetOtherAtomIdx(start)).GetDegree(), b.GetIdx())).GetIdx()
+        if scratch is None:
+            scratch = Chem.Mol(prepared)
+        bond = scratch.GetBondWithIdx(target)
+        Chem.WedgeBond(bond, start, scratch.GetConformer())
+        if bond.GetBondDir() not in _WEDGE:
+            raise ValueError(f"could not assign CDXML stereo wedge at atom {start}")
+        del displays[index]
+        displays[target] = start, _WEDGE[bond.GetBondDir()]
+    return displays
+
+
 def _use_node_properties(atom: Chem.Atom) -> bool:
     # ChemDraw reparses explicit text in preference to the node attributes.
     # In formula style the 3 in Fe3+ is a subscript, not the charge magnitude.
@@ -90,6 +120,7 @@ def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *
     fonts = ET.SubElement(root, "fonttable")
     ET.SubElement(fonts, "font", {"id": "3", "charset": "iso-8859-1", "name": "Arial"})
     page = ET.SubElement(root, "page", {"id": "1", "BoundingBox": bound, "WidthPages": "1", "HeightPages": "1"})
+    displays = _stereo_displays(prepared)
     ids = itertools.count(2 + prepared.GetNumAtoms())
     bottom = 0.0
     for atom_ids in Chem.GetMolFrags(prepared):
@@ -134,8 +165,10 @@ def write_cdxml(prepared: Chem.Mol, layout: DrawingLayout, font: FreeTypeFont, *
                 order = _ORDER.get(bond.GetBondType())
                 if order is None:
                     raise ValueError(f"CDXML cannot serialize bond type {bond.GetBondType()}")
-                data = {"id": str(next(ids)), "B": str(2 + index), "E": str(2 + bond.GetEndAtomIdx()), "Order": order}
-                if display := _WEDGE.get(bond.GetBondDir()):
+                start, display = displays.get(bond.GetIdx(), (index, None))
+                data = {"id": str(next(ids)), "B": str(2 + start),
+                        "E": str(2 + bond.GetOtherAtomIdx(start)), "Order": order}
+                if display:
                     data["Display"] = display
                 ET.SubElement(fragment, "b", data)
         fragment.set("BoundingBox", _numbers(min(box[0] for box in bounds), min(box[1] for box in bounds),

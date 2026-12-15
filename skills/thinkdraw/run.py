@@ -43,7 +43,20 @@ def _parse_json(text):
     return json.loads(text, object_pairs_hook=unique, parse_constant=invalid)
 
 
-def _draw(request, output: Path, arial: Path, opsin) -> dict:
+def _deliver(root: Path, stem: str, files: dict[str, bytes]) -> dict[str, str]:
+    """Keep only verified final artwork in the format-first delivery tree."""
+    paths = {}
+    for ext, data in files.items():
+        relative = f"deliverables/{ext.upper()}/{stem}.{ext}"
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(data)
+        paths[ext] = relative
+    return paths
+
+
+def _draw(request, output: Path, arial: Path, opsin, *, batch_root: Path | None = None) -> dict:
     from thinkdraw.formats import FontError, FormatError, LabelCollision, OutputOptions, render_formats
     from thinkdraw.identity import resolve_identity, resolve_layout_fallback
     from thinkdraw.layout import LayoutError, clearance_rotations, fixed_layout, generate_layout
@@ -119,8 +132,14 @@ def _draw(request, output: Path, arial: Path, opsin) -> dict:
         (staging / "final").mkdir()
         for name, data in files.items():
             (staging / name).write_bytes(data)
+        # Preserve the original paths and hashes for review and frozen pilots.
+        # Batch paths are relative to batch.json, not the individual result.
+        if batch_root is None:
+            result["deliverables"] = _deliver(staging, "structure", final.files)
         (staging / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         _publish(staging, output)
+        if batch_root is not None:
+            result["deliverables"] = _deliver(batch_root, output.name, final.files)
     return result
 
 
@@ -141,11 +160,11 @@ def _batch(source: Path, output: Path, arial: Path, opsin) -> dict:
                 except (ValueError, RecursionError) as exc:
                     result = {"status": "invalid_input", "error": str(exc)}
                 else:
-                    result = _draw(row, staging / directory, arial, opsin)
+                    result = _draw(row, staging / directory, arial, opsin, batch_root=staging)
                 if result["status"] == "success":
                     rows.append({"line": line_no, "directory": directory, "status": "success",
                                  "sample_id": result.get("sample_id"), "source": result.get("source"),
-                                 "output_options": result["output_options"]})
+                                 "output_options": result["output_options"], "deliverables": result["deliverables"]})
                 else:
                     rows.append({"line": line_no, **result})
         if not rows:

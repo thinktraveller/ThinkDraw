@@ -87,13 +87,17 @@ class LayoutResult:
 
 def positioned_molecule(mol: Chem.Mol, drawing: DrawingLayout) -> Chem.Mol:
     """Copy a graph and attach the layout without mutating the input molecule."""
-    if mol.GetNumAtoms() != len(drawing.coordinates):
+    return _with_points(mol, drawing.coordinates)
+
+
+def _with_points(mol: Chem.Mol, points: tuple[Point, ...]) -> Chem.Mol:
+    if mol.GetNumAtoms() != len(points):
         raise LayoutError("one layout coordinate is required per atom")
     result = Chem.Mol(mol)
     result.RemoveAllConformers()
     conformer = Chem.Conformer(result.GetNumAtoms())
     conformer.Set3D(False)
-    for index, (x, y) in enumerate(drawing.coordinates):
+    for index, (x, y) in enumerate(points):
         conformer.SetAtomPosition(index, (x, y, 0.0))
     result.AddConformer(conformer, assignId=True)
     return result
@@ -101,6 +105,52 @@ def positioned_molecule(mol: Chem.Mol, drawing: DrawingLayout) -> Chem.Mol:
 
 def _rdkit_coords(mol: Chem.Mol) -> None:
     rdDepictor.Compute2DCoords(mol, canonOrient=True, forceRDKit=True)
+
+
+def _ring_template_coords(mol: Chem.Mol) -> None:
+    rdDepictor.Compute2DCoords(mol, canonOrient=True, forceRDKit=True, useRingTemplates=True)
+
+
+def _check_geometry(mol: Chem.Mol, points: tuple[Point, ...]) -> None:
+    """Screen atom contacts and invisible bends in the shared ACS 1996 projection."""
+    # Conservative margins from ChemDraw 23.1 readback with 14.4 pt bonds.
+    # A crossing of two bonds alone is legitimate in a projected cage.
+    gap = 3.8
+    for i, point in enumerate(points):
+        for j in range(i):
+            if math.dist(point, points[j]) < gap:
+                raise LayoutError(f"atoms {j} and {i} are too close (< {gap} pt)")
+    for bond in mol.GetBonds():
+        i, j = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+        x, y = points[i]
+        dx, dy = points[j][0] - x, points[j][1] - y
+        length = math.hypot(dx, dy)
+        for k, (a, b) in enumerate(points):
+            if k == i or k == j:
+                continue
+            # Endpoints are already covered by the atom-to-atom check.
+            if (0 < (a - x) * dx + (b - y) * dy < length * length
+                    and abs((a - x) * dy - (b - y) * dx) < gap * length):
+                raise LayoutError(f"atom {k} is too close to bond {i}-{j} (< {gap} pt)")
+
+    wedged = None
+    for atom in mol.GetAtoms():
+        if (atom.GetAtomicNum() != 6 or atom.GetDegree() != 2 or atom.GetIsotope()
+                or atom.GetFormalCharge() or atom.GetNumRadicalElectrons()
+                or any(b.GetBondType() != Chem.BondType.SINGLE for b in atom.GetBonds())):
+            continue
+        i = atom.GetIdx()
+        a, b = (points[n.GetIdx()] for n in atom.GetNeighbors())
+        x, y = points[i]
+        dot = (a[0] - x) * (b[0] - x) + (a[1] - y) * (b[1] - y)
+        if dot > math.cos(math.radians(160)) * math.dist(a, points[i]) * math.dist(b, points[i]):
+            continue
+        # Two distinct wedge styles can make an otherwise straight bend visible.
+        if wedged is None:
+            wedged = _with_points(mol, points)
+            Chem.WedgeMolBonds(wedged, wedged.GetConformer())
+        if len({b.GetBondDir() for b in wedged.GetAtomWithIdx(i).GetBonds()}) == 1:
+            raise LayoutError(f"unlabeled carbon {i} is hidden between nearly collinear single bonds")
 
 
 def _nominal_points(mol: Chem.Mol, style: DrawingStyle) -> tuple[Point, ...]:
@@ -204,12 +254,17 @@ def generate_layout(mol: Chem.Mol) -> LayoutResult:
     if mol.GetNumAtoms() == 0:
         raise LayoutError("cannot lay out an empty molecule")
     fallbacks = []
-    for method, compute in (("RDDepictor", _rdkit_coords), ("CoordGen", rdCoordGen.AddCoords)):
+    methods = [("RDDepictor", _rdkit_coords)]
+    if mol.GetRingInfo().NumRings():
+        methods.append(("RDDepictor_ring_templates", _ring_template_coords))
+    methods.append(("CoordGen", rdCoordGen.AddCoords))
+    for method, compute in methods:
         copy = Chem.Mol(mol)
         copy.RemoveAllConformers()
         try:
             compute(copy)
             baseline_points = _nominal_points(copy, ACS1996)
+            _check_geometry(mol, baseline_points)
         except (RuntimeError, ValueError) as error:
             fallbacks.append(f"{method}: {error}")
         else:
@@ -244,6 +299,8 @@ def generate_layout(mol: Chem.Mol) -> LayoutResult:
         rules.append("separate_components")
 
     final_points = tuple(points)
+    if len(fragments) > 1:
+        _check_geometry(mol, final_points)
     baseline = DrawingLayout(baseline_points, _fit_canvas(baseline_points), ACS1996)
     final = DrawingLayout(final_points, _fit_canvas(final_points), ACS1996)
     return LayoutResult(baseline, final, method, tuple(fallbacks), tuple(rules))
@@ -283,6 +340,7 @@ def fixed_layout(mol: Chem.Mol, specification: Mapping) -> LayoutResult:
     for bond in mol.GetBonds():
         if points[bond.GetBeginAtomIdx()] == points[bond.GetEndAtomIdx()]:
             raise LayoutError("fixed layout has coincident bonded atoms")
+    _check_geometry(mol, points)
 
     export = specification.get("export")
     if not isinstance(export, Mapping):
