@@ -1,4 +1,4 @@
-"""Development-only orientation for fused cyclic thioureas and selenoureas.
+"""Development-only orientation for fused cyclic thioureas and Se/Te analogues.
 
 Use generate_layout in place of the automatic layout function during a trial.
 The packaged Skill and its fixed-layout path do not import this module.
@@ -14,12 +14,14 @@ from thinkdraw.layout import _fit_canvas, generate_layout as standard_layout
 from thinkdraw.orientation import rotate
 
 
-_TERMINAL = Chem.MolFromSmarts("[#6]=[S,Se;D1;+0]")
+# Count all three together: a molecule with both C=Se and C=Te has no
+# unambiguous axis, even if only one of those carbons is in the fused ring.
+_TERMINAL = Chem.MolFromSmarts("[#6]=[S,Se,Te;D1;+0]")
 _RING = Chem.MolFromSmarts("[#6;+0]1~[#7;+0]~[c]~[c]~[#7;+0]~1")
 
 
 def terminal_axis(mol: Chem.Mol) -> tuple[int, int] | None:
-    """Find one C=X on an N-C-N ring fused across the opposite aromatic edge."""
+    """Find one C=S/Se/Te on an N-C-N ring fused across the aromatic edge."""
     if len(Chem.GetMolFrags(mol)) != 1 or any(a.GetFormalCharge() for a in mol.GetAtoms()):
         return None
     anchors = mol.GetSubstructMatches(_TERMINAL, maxMatches=2)
